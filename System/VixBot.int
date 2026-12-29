@@ -1,0 +1,2 @@
+[Public]
+Object=(Name=VixBot.VixArena,Class=Class,MetaClass=Engine.Mutator,Description="VIX - Adaptive Duelist,Adds one Godlike bot that learns from human opponents. Type mutate vix for statistics.")
