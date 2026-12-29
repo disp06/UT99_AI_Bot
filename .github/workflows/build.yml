@@ -32,6 +32,15 @@ jobs:
           grep EditPackages VixMake.ini
           LD_LIBRARY_PATH=. ./ucc-bin make ini=VixMake.ini -nohomedir
           cp VixBot.u "$GITHUB_WORKSPACE/dist/System/"
+      - name: Load mutator on a local dedicated server
+        run: |
+          cd "$HOME/.utpg/System"
+          result=0
+          LD_LIBRARY_PATH=. timeout 25 ./ucc-bin server 'DM-Deck16][?game=Botpack.DeathMatchPlus?mutator=VixBot.VixArena?MinPlayers=0' -nohomedir -lanplay > smoke.log 2>&1 || result=$?
+          tail -70 smoke.log
+          test "$result" = 124
+          grep -F 'VIX ready for human play' smoke.log
+          ! grep -Ei 'critical:|accessed none|scriptwarning|runaway loop' smoke.log
       - uses: actions/upload-artifact@v4
         if: hashFiles('dist/System/*.u') != ''
         with:

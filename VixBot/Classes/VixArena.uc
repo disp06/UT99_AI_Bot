@@ -26,12 +26,13 @@ function PostBeginPlay()
         if (Other != self && !Other.bInactive)
             return;
     bInactive = false;
+    Log("VIX ready for human play", 'VixBot');
     Level.Game.RegisterDamageMutator(self);
     NextFlush = Level.TimeSeconds + 20;
     SetTimer(0.20, true);
 }
 
-function Note(string S)
+function RecordEvent(string S)
 {
     local int I;
     for (I=5; I>0; I--)
@@ -41,7 +42,7 @@ function Note(string S)
         Log(Events[0], 'VixBot');
 }
 
-function bool Human(Pawn P)
+function bool IsHumanOpponentCandidate(Pawn P)
 {
     return PlayerPawn(P) != None && !P.bDeleteMe && P.bIsPlayer
         && PlayerPawn(P).Player != None && P.PlayerReplicationInfo != None
@@ -49,10 +50,10 @@ function bool Human(Pawn P)
         && !P.PlayerReplicationInfo.bWaitingPlayer;
 }
 
-function bool Opponent(Pawn P)
+function bool IsHumanEnemy(Pawn P)
 {
     return Ace != None && !Ace.bDeleteMe && Ace.PlayerReplicationInfo != None
-        && Human(P) && (!Match.bTeamGame ||
+        && IsHumanOpponentCandidate(P) && (!Match.bTeamGame ||
             P.PlayerReplicationInfo.Team != Ace.PlayerReplicationInfo.Team);
 }
 
@@ -66,7 +67,7 @@ function Recruit()
     if (Match.bRequireReady && Match.CountDown > 0)
         return;
     for (P=Level.PawnList; P!=None; P=P.NextPawn)
-        if (Human(P))
+        if (IsHumanOpponentCandidate(P))
             break;
     if (P == None || (Match.MaxPlayers > 0 &&
         Match.NumPlayers + Match.NumBots >= Match.MaxPlayers))
@@ -85,7 +86,7 @@ function Recruit()
             Ace.BaseAlertness = 0.8;
             Ace.InitializeSkill(7);
             Ace.FavoriteWeapon = None;
-            Note("Joined as " $ Ace.PlayerReplicationInfo.PlayerName);
+            RecordEvent("Joined as " $ Ace.PlayerReplicationInfo.PlayerName);
             return;
         }
     bSpawnFault = true;
@@ -108,12 +109,12 @@ function FlushMemory()
     {
         SaveConfig();
         bDirty = false;
-        Note("Profile saved");
+        RecordEvent("Profile saved");
     }
     NextFlush = Level.TimeSeconds + 20;
 }
 
-function int Band(Pawn P)
+function int RangeBand(Pawn P)
 {
     local float D;
     D = VSize(P.Location - Ace.Location);
@@ -124,7 +125,7 @@ function int Band(Pawn P)
     return 2;
 }
 
-function int Slot(int B, Weapon W, bool bInsert)
+function int FindWeaponSlot(int B, Weapon W, bool bInsert)
 {
     local int I, First;
     local string K;
@@ -145,7 +146,7 @@ function int Slot(int B, Weapon W, bool bInsert)
     return -1;
 }
 
-function Observe(PlayerPawn H, int B)
+function ObserveHuman(PlayerPawn H, int B)
 {
     local vector Dir, V;
     local float A, Side, Closing, Flying, Evading;
@@ -170,7 +171,7 @@ function Observe(PlayerPawn H, int B)
     Dodge[B] += A * (Evading - Dodge[B]);
     Lateral[B] += A * (Side - Lateral[B]);
     Rush[B] += A * (Closing - Rush[B]);
-    N = Slot(B,H.Weapon,true);
+    N = FindWeaponSlot(B,H.Weapon,true);
     if (N >= 0)
     {
         for (I=B*16; I<B*16+16; I++)
@@ -179,7 +180,7 @@ function Observe(PlayerPawn H, int B)
     }
 }
 
-function Adapt(int B)
+function ApplyHabits(int B)
 {
     local Inventory Item;
     local class<Weapon> Preferred;
@@ -195,7 +196,7 @@ function Adapt(int B)
         if (Weapon(Item) != None && Weapon(Item).AmmoType != None &&
             Weapon(Item).AmmoType.AmmoAmount > 0)
         {
-            I = Slot(B, Weapon(Item), false);
+            I = FindWeaponSlot(B, Weapon(Item), false);
             if (I >= 0)
             {
                 Rating = 0.45 * Trust * Usage[I] + Merit[I];
@@ -209,7 +210,7 @@ function Adapt(int B)
     if (Preferred != Ace.FavoriteWeapon)
     {
         Ace.FavoriteWeapon = Preferred;
-        Note("Preference " $ string(Preferred));
+        RecordEvent("Preference " $ string(Preferred));
         if (Preferred != None && Ace.PendingWeapon == None && Ace.Weapon != None &&
             !Ace.Weapon.IsA('Translocator') && Ace.bFire == 0 && Ace.bAltFire == 0)
             Ace.SwitchToBestWeapon();
@@ -245,30 +246,30 @@ function Timer()
     Action = string(Ace.GetStateName()) @ string(Ace.Weapon);
     if (Action != PreviousAction)
     {
-        Note(Action);
+        RecordEvent(Action);
         PreviousAction = Action;
     }
     Choice = "Watching for human contact";
-    if (Ace.Health <= 0 || !Opponent(Ace.Enemy) || Ace.Enemy.Health <= 0 ||
+    if (Ace.Health <= 0 || !IsHumanEnemy(Ace.Enemy) || Ace.Enemy.Health <= 0 ||
         !Ace.LineOfSightTo(Ace.Enemy))
         return;
-    B = Band(Ace.Enemy);
-    Observe(PlayerPawn(Ace.Enemy), B);
+    B = RangeBand(Ace.Enemy);
+    ObserveHuman(PlayerPawn(Ace.Enemy), B);
     if (Level.TimeSeconds >= NextDecision)
     {
-        Adapt(B);
+        ApplyHabits(B);
         NextDecision = Level.TimeSeconds + 1;
     }
     Choice = RangeLabel(B) @ "vs" @ Ace.Enemy.PlayerReplicationInfo.PlayerName;
 }
 
-function Pawn Rival(Pawn A, Pawn B)
+function Pawn DuelOpponent(Pawn A, Pawn B)
 {
     if (bInactive || Ace == None)
         return None;
-    if (A == Ace && Opponent(B))
+    if (A == Ace && IsHumanEnemy(B))
         return B;
-    if (B == Ace && Opponent(A))
+    if (B == Ace && IsHumanEnemy(A))
         return A;
     return None;
 }
@@ -278,7 +279,7 @@ function MutatorTakeDamage(out int ActualDamage, Pawn Victim, Pawn InstigatedBy,
 {
     if (NextDamageMutator != None)
         NextDamageMutator.MutatorTakeDamage(ActualDamage,Victim,InstigatedBy,HitLocation,Momentum,DamageType);
-    if (ActualDamage <= 0 || Rival(Victim,InstigatedBy) == None || Match.bGameEnded)
+    if (ActualDamage <= 0 || DuelOpponent(Victim,InstigatedBy) == None || Match.bGameEnded)
         return;
     TouchMemory();
     if (Victim == Ace)
@@ -286,7 +287,7 @@ function MutatorTakeDamage(out int ActualDamage, Pawn Victim, Pawn InstigatedBy,
     else
         Given += ActualDamage;
     if (bDebug)
-        Note(string(DamageType) @ ActualDamage @ "to" @ Victim.PlayerReplicationInfo.PlayerName);
+        RecordEvent(string(DamageType) @ ActualDamage @ "to" @ Victim.PlayerReplicationInfo.PlayerName);
 }
 
 function ScoreKill(Pawn Killer, Pawn Other)
@@ -294,7 +295,7 @@ function ScoreKill(Pawn Killer, Pawn Other)
     local Pawn H;
     local int I;
     local float Reward;
-    H = Rival(Killer,Other);
+    H = DuelOpponent(Killer,Other);
     if (H != None)
     {
         TouchMemory();
@@ -303,16 +304,16 @@ function ScoreKill(Pawn Killer, Pawn Other)
             RoundKills++;
             WinsVsHuman++;
             Reward = 1;
-            Note("Frag against " $ H.PlayerReplicationInfo.PlayerName);
+            RecordEvent("Frag against " $ H.PlayerReplicationInfo.PlayerName);
         }
         else
         {
             RoundDeaths++;
             LossesVsHuman++;
             Reward = -1;
-            Note("Lost to " $ H.PlayerReplicationInfo.PlayerName);
+            RecordEvent("Lost to " $ H.PlayerReplicationInfo.PlayerName);
         }
-        I = Slot(Band(H),Ace.Weapon,true);
+        I = FindWeaponSlot(RangeBand(H),Ace.Weapon,true);
         if (I >= 0)
             Merit[I] = FClamp(0.85*Merit[I] + 0.15*Reward, -1, 1);
         FlushMemory();
@@ -356,7 +357,7 @@ function string Popular(int B)
     return Result;
 }
 
-function string Row(int Tab, int I)
+function string MenuRow(int Tab, int I)
 {
     local int B;
     if (Tab == 1)
@@ -413,7 +414,7 @@ function Mutate(string MutateString, PlayerPawn Sender)
         if ((bLocal || Sender.bAdmin) && (MutateString ~= "vix debug"))
         {
             bDebug = !bDebug;
-            Note("Trace " $ string(bDebug));
+            RecordEvent("Trace " $ string(bDebug));
             if (bDebug)
                 Tab = 3;
             else
@@ -433,7 +434,7 @@ function Mutate(string MutateString, PlayerPawn Sender)
             }
             else
                 for (I=0; I<8; I++)
-                    Sender.ClientMessage(Row(Tab,I));
+                    Sender.ClientMessage(MenuRow(Tab,I));
         }
     }
     Super.Mutate(MutateString,Sender);
@@ -482,7 +483,7 @@ simulated function PostRender(Canvas C)
             if (I == 8)
                 C.DrawText("mutate vix   /   next or close",false);
             else
-                C.DrawText(Row(Page,I),false);
+                C.DrawText(MenuRow(Page,I),false);
         }
         C.Font = F;
         C.DrawColor = Ink;
