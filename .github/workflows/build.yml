@@ -28,9 +28,9 @@ jobs:
           mkdir -p dist/System
           cp System/VixBot.int dist/System/
           cd "$HOME/.utpg/System"
-          sed -e 's/\r$//' -e '/^EditPackages=Botpack$/a EditPackages=VixBot' Default.ini > VixMake.ini
+          sed -e 's/\r$//' -e '/^EditPackages=/Id' -e '/^\[Editor.EditorEngine\]$/Ia EditPackages=Core\nEditPackages=Engine\nEditPackages=Editor\nEditPackages=UWindow\nEditPackages=Fire\nEditPackages=IpDrv\nEditPackages=UnrealShare\nEditPackages=UnrealI\nEditPackages=Botpack\nEditPackages=VixBot' Default.ini > VixMake.ini
           grep EditPackages VixMake.ini
-          LD_LIBRARY_PATH=. ./ucc-bin make ini=VixMake.ini -nohomedir
+          LD_LIBRARY_PATH=. ./ucc-bin make ini=VixMake.ini -nohomedir || { tail -100 ucc.log; exit 1; }
           cp VixBot.u "$GITHUB_WORKSPACE/dist/System/"
       - name: Load mutator on a local dedicated server
         run: |
