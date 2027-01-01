@@ -1,0 +1,28 @@
+[Unit]
+Description=UT99 VIX dedicated duel
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=utvix
+Group=utvix
+WorkingDirectory=/opt/utvix/System
+Environment=HOME=/opt/utvix
+Environment=LD_LIBRARY_PATH=/opt/utvix/System
+ExecStart=/opt/utvix/System/ucc-bin server "DM-Deck16][?game=VixBot.VixDeathMatch?mutator=VixBot.VixArena?MaxPlayers=1?FragLimit=20?TimeLimit=15" ini=VixServer.ini -nohomedir -port=7777
+Restart=always
+RestartSec=6
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/utvix
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+
+[Install]
+WantedBy=multi-user.target
