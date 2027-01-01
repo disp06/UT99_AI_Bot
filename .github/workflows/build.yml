@@ -35,8 +35,9 @@ jobs:
       - name: Load mutator on a local dedicated server
         run: |
           cd "$HOME/.utpg/System"
+          python3 "$GITHUB_WORKSPACE/server/configure.py"
           result=0
-          LD_LIBRARY_PATH=. timeout 25 ./ucc-bin server 'DM-Deck16][?game=VixBot.VixDeathMatch?mutator=VixBot.VixArena?MaxPlayers=1?FragLimit=20?TimeLimit=15' -nohomedir -lanplay > smoke.log 2>&1 || result=$?
+          LD_LIBRARY_PATH=. timeout 25 ./ucc-bin server 'DM-Deck16][?game=VixBot.VixDeathMatch?mutator=VixBot.VixArena?MaxPlayers=1?FragLimit=20?TimeLimit=15' ini=VixServer.ini -nohomedir -lanplay > smoke.log 2>&1 || result=$?
           tail -70 smoke.log
           test "$result" = 124
           grep -F 'VIX ready for human play' smoke.log
@@ -49,3 +50,17 @@ jobs:
         with:
           name: VixBot-UT99
           path: dist/
+      - name: Assemble dedicated server kit
+        run: |
+          bash -n server/install.sh
+          mkdir server-kit
+          cp -r dist/System server-kit/
+          cp server/{configure.py,install.sh,vix.service} README.md server-kit/
+          cd server-kit
+          sha256sum System/VixBot.{u,int} install.sh configure.py vix.service > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VixBot-Server
+          path: server-kit/
+          if-no-files-found: error
