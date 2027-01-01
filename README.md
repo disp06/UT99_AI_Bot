@@ -1,6 +1,26 @@
-# VIX • Adaptive Duelist for UT99
+# VIX — Adaptive Duelist for Unreal Tournament 1999
 
-One extra Godlike opponent for practice matches. VIX learns offline and uses one career profile across maps. Based on the supplied SuperAiBotz and SuperAiBotzDebug design.
+VIX is a single Godlike opponent with an aggressive playstyle. It learns from human opponents during practice or on a dedicated server. Everyone who duels VIX on the same server contributes to one persistent profile.
+
+## What changes as you play?
+
+- **Movement.** Five times per game second, VIX observes its visible human opponent. Frequent strafing and dodging encourage more sideways dodges and shorter cooldowns. At longer distances VIX can dodge forward to close the gap.
+- **Aggression.** VIX starts with an attack style of 80%. Watching opponents rush in can raise it to 100%. A cautious opponent cannot pull it below the starting value.
+- **Weapons.** VIX tracks which weapons people use at close, medium and long range. Frags and deaths against humans also influence its own weapon preferences at each distance.
+- **Memory.** VIX saves its experience in `VixMemory.ini` across maps and restarts. Standard bots keep their own behavior and contribute no training data.
+
+VIX uses statistical learning and feedback from duel outcomes. Its design builds on SuperAiBotz and SuperAiBotzDebug.
+
+## Downloads
+
+Open the newest successful run under [UT99 compiler](https://github.com/disp06/UT99_AI_Bot/actions/workflows/build.yml) and scroll to **Artifacts**. Sign in to GitHub to download a ZIP.
+
+| Artifact | Use |
+| --- | --- |
+| **VixBot-UT99** | [Local practice](#play) or an [existing server](#existing-server) |
+| **VixBot-Server** | [New Linux dedicated server](#permanent-dedicated-server) with automatic startup |
+
+The dedicated mode runs VIX on the server. Players can join with stock UT99 maps and skins without installing VIX. Remote players see statistics in the console. The graphical menu is available in local games and on the listen host.
 
 ## Play
 
@@ -10,7 +30,8 @@ One extra Godlike opponent for practice matches. VIX learns offline and uses one
 
 | Command | Result |
 | --- | --- |
-| mutate vix | Cycle match and career stats, habits, closed |
+| `mutate vix status` | Check bot ID, state, player counts and total samples |
+| `mutate vix` | Cycle the local statistics and habits pages or print remote statistics |
 | mutate vix habits | Show human behavior by distance |
 | mutate vix debug | Toggle six recent events and log tracing, local player or admin only |
 | mutate vix off | Hide the local panel. Toggle debug separately to stop logs. |
@@ -27,7 +48,7 @@ The original code allocated brains across the pawn list and applied danger penal
 * Each band remembers up to 16 weapon classes. Human usage guides imitation and human duel wins and losses update a bounded preference with 15% new evidence. The equipped weapon at scoring time is a proxy, so delayed projectiles can be misattributed. UT chooses the final weapon from available options. No scripted position copying or neural network training.
 * Damage totals reflect the damage hook, before any subsequent health or armor changes. K/D excludes bots and suicides. A match counts once after human contact. VixMemory.ini in the active UT configuration directory saves on duel frags, every 20 seconds when dirty and at game end. Close UT and rename this file to reset or back it up. Old multi-bot profiles are deliberately excluded.
 
-## Aggressive movement update
+## Aggressive movement
 
 Keep your existing VixMemory.ini. VIX starts with 80% attack style. Positive human closing speed raises this toward 100% in each range band. Backpedaling can bring it back to baseline. The signed Rush column still shows both directions. The new approach history begins with the first human encounter after upgrading.
 
@@ -43,7 +64,7 @@ Play a duel, strafe and jump for 30 seconds, then inspect the habits page. Move 
 
 Use a fresh Debian 12 or Ubuntu 24.04 amd64 VM with systemd. For Proxmox enable Start at boot on the VM. Install inside the VM. Keep management interfaces private. The installer uses apt, downloads the 436 dedicated server from a pinned mbovijn/ut99-build-tools mirror and the OldUnreal 469e x86 patch from GitHub, and sets up the utvix user and vix.service. Use it if you accept the server and patch licenses. The archive contains the compiled mod and setup files only.
 
-The separate installer kit provided in chat contains install.sh. The GitHub Actions artifact contains the System files for the existing server instructions below. From the extracted server kit directory, optionally put your existing VixMemory.ini next to install.sh before installation. Run these commands once.
+Download and extract **VixBot-Server** from the build artifacts. In the extracted directory, optionally put your existing VixMemory.ini next to install.sh before installation. Run these commands once.
 
     sudo bash install.sh
     sudo systemctl status vix --no-pager
