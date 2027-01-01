@@ -8,7 +8,29 @@ cfg={
 'UWeb.WebServer':dict(bEnabled=False),
 'IpServer.UdpServerUplink':dict(DoUplink=False),
 }
-s=Path('Default.ini').read_text(encoding='latin1')
+# The dedicated server ships a leaner package list than the patch's
+# client Default.ini. Prefer the same INI that ucc uses without ini=.
+base = Path('UnrealTournament.ini')
+if not base.is_file():
+    base = Path('Default.ini')
+s = base.read_text(encoding='latin1')
+
+# A minimal 436 server lacks some bonus skins listed in client defaults.
+# Keep installed packages and all search paths. Never edit the original INI.
+installed = {p.stem.casefold() for folder in ('.', '../Textures', '../Sounds',
+             '../Music', '../Maps', '../StaticMeshes') for p in Path(folder).glob('*')
+             if p.suffix.lower() in {'.u', '.utx', '.uax', '.umx', '.unr', '.usx'}}
+def keep_package(line):
+    key, _, value = line.partition('=')
+    if key.strip().lower() != 'serverpackages':
+        return True
+    name = value.split(';')[0].strip().strip('"')
+    if name.casefold() in installed:
+        return True
+    print('Skipping unavailable server package', name)
+    return False
+
+s = '\n'.join(line for line in s.splitlines() if keep_package(line)) + '\n'
 # Preserve repeated Paths and ServerPackages keys in UT's native INI format.
 for sec,items in cfg.items():
     header='['+sec+']'
