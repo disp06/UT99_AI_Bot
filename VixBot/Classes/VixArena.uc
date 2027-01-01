@@ -1,6 +1,12 @@
 // Single learner derived from the SuperAiBotz design. Only the server writes memory.
 class VixArena extends Mutator config(VixMemory);
 
+var float NextBurst, Pressure;
+var int RoundBursts;
+var config int CareerBursts, PursuitBursts;
+var config float Advance[3];
+var config int AdvanceSamples[3];
+
 var DeathMatchPlus Match;
 var Bot Ace;
 var bool bInactive, bDirty, bCounted, bDebug, bSpawnFault;
@@ -85,6 +91,8 @@ function Recruit()
             Match.ChangeName(Ace, "VIX", false);
             Ace.BaseAlertness = 0.8;
             Ace.InitializeSkill(7);
+            SetPressure(1);
+            NextBurst = Level.TimeSeconds + 0.4;
             Ace.FavoriteWeapon = None;
             RecordEvent("Joined as " $ Ace.PlayerReplicationInfo.PlayerName);
             return;
@@ -170,6 +178,9 @@ function ObserveHuman(PlayerPawn H, int B)
     Air[B] += A * (Flying - Air[B]);
     Dodge[B] += A * (Evading - Dodge[B]);
     Lateral[B] += A * (Side - Lateral[B]);
+    // Learn attacking tempo independently of signed rush. Retreat cannot invert it.
+    AdvanceSamples[B]++;
+    Advance[B] += (FMax(0,Closing) - Advance[B]) / float(Clamp(AdvanceSamples[B],1,120));
     Rush[B] += A * (Closing - Rush[B]);
     N = FindWeaponSlot(B,H.Weapon,true);
     if (N >= 0)
@@ -177,6 +188,112 @@ function ObserveHuman(PlayerPawn H, int B)
         for (I=B*16; I<B*16+16; I++)
             Usage[I] *= 1-A;
         Usage[N] += A;
+    }
+}
+
+function SetPressure(int B)
+{
+    Pressure = 0.80 + 0.20 * FMin(1,AdvanceSamples[B]/40.0) * FClamp(Advance[B],0,1);
+    Ace.CombatStyle = Pressure;
+    Ace.BaseAggressiveness = Pressure;
+    Ace.Aggressiveness = Pressure;
+}
+
+// Sweep the body at takeoff and apex height, then probe the floor through
+// the landing area. Skip low gravity instead of guessing at long jumps.
+function bool ClearBurst(vector Speed)
+{
+    local vector Box, EndPos, HitPos, HitNorm, Probe, Travel;
+    local int I;
+    Travel = Speed * (320.0 / -Ace.Region.Zone.ZoneGravity.Z);
+    EndPos = Ace.Location + Travel + 42 * Normal(Travel);
+    Box.X = Ace.CollisionRadius;
+    Box.Y = Box.X;
+    Box.Z = Ace.CollisionHeight;
+    if (Ace.Trace(HitPos,HitNorm,EndPos,Ace.Location,false,Box) != None)
+        return false;
+    Box.Z += 9;
+    if (Ace.Trace(HitPos,HitNorm,EndPos+vect(0,0,9),Ace.Location+vect(0,0,9),false,Box) != None)
+        return false;
+    for (I=1; I<=4; I++)
+    {
+        Probe = Ace.Location + (EndPos-Ace.Location)*(0.25*I);
+        if (Ace.Trace(HitPos,HitNorm,Probe-(Ace.CollisionHeight+24)*vect(0,0,1),Probe,false) == None
+            || HitNorm.Z < 0.7)
+            return false;
+    }
+    if (Ace.Weapon.bSplashDamage && !Ace.FastTrace(Ace.Enemy.Location,EndPos))
+        return false;
+    return true;
+}
+
+function TryBurst(PlayerPawn H, int B)
+{
+    local vector Front, Side, Speed, ToEnemy;
+    local float Tempo, SignY;
+    local bool bPush;
+    local int I;
+    if (Level.TimeSeconds < NextBurst || Ace.Physics != PHYS_Walking ||
+        !Ace.bCanJump || Ace.Weapon == None || Ace.Weapon.IsA('Translocator') ||
+        Ace.Region.Zone.bWaterZone || Ace.FootRegion.Zone.bPainZone ||
+        Ace.Region.Zone.ZoneGravity.Z > -800 || Mover(Ace.Base) != None)
+        return;
+    if (!Ace.IsInState('TacticalMove') && !Ace.IsInState('Charging') &&
+        !Ace.IsInState('RangedAttack') && !Ace.IsInState('Attacking') &&
+        !Ace.IsInState('Hunting'))
+        return;
+    NextBurst = Level.TimeSeconds + 0.4;
+    ToEnemy = H.Location - Ace.Location;
+    ToEnemy.Z = 0;
+    Front = vector(Ace.Rotation);
+    Front.Z = 0;
+    Front = Normal(Front);
+    Side = vect(0,0,1) cross Front;
+    if ((Front dot Normal(ToEnemy)) < 0.70)
+        return;
+    Tempo = FMin(1,Seen[B]/40.0) * FClamp(4*Dodge[B]+0.4*Lateral[B],0,1);
+    bPush = B > 0 && VSize(ToEnemy) > 550 && FRand() < Pressure - 0.18*Tempo;
+    if (!bPush)
+        I = 1;
+    SignY = 1;
+    if (FRand() < 0.5)
+        SignY = -1;
+    while (I < 3)
+    {
+        if (bPush)
+            Speed = 1.5*Ace.GroundSpeed*Front + (Ace.Velocity dot Side)*Side;
+        else
+            Speed = SignY*1.5*Ace.GroundSpeed*Side + (Ace.Velocity dot Front)*Front;
+        if (ClearBurst(Speed))
+        {
+            Ace.SetFall();
+            if (bPush && Ace.HasAnim('DodgeF'))
+                Ace.TweenAnim('DodgeF',0.25);
+            else
+                Ace.PlayDodge(SignY < 0);
+            Speed.Z = 160;
+            Ace.Velocity = Speed;
+            Ace.PlaySound(Ace.JumpSound,SLOT_Talk,1.0,true,800,1.0);
+            Ace.SetPhysics(PHYS_Falling);
+            Ace.GotoState('FallingState','Ducking');
+            NextBurst = Level.TimeSeconds + 1.55 + 0.55*FRand() - 0.55*Tempo;
+            RoundBursts++;
+            CareerBursts++;
+            if (bPush)
+            {
+                PursuitBursts++;
+                RecordEvent("Dodge forward / " $ RangeLabel(B));
+            }
+            else if (SignY < 0)
+                RecordEvent("Dodge left / " $ RangeLabel(B));
+            else
+                RecordEvent("Dodge right / " $ RangeLabel(B));
+            return;
+        }
+        if (!bPush)
+            SignY *= -1;
+        I++;
+        bPush = false;
     }
 }
 
@@ -189,8 +306,7 @@ function ApplyHabits(int B)
     Trust = FMin(1, Seen[B]/40.0);
     Ace.bJumpy = Trust * Air[B] > 0.18;
     Ace.StrafingAbility = 0.8 + Trust * FMin(0.2, 0.25*Lateral[B] + Dodge[B]);
-    Ace.CombatStyle = FClamp(0.25 + Trust*Rush[B]*0.7, -0.5, 0.9);
-    Ace.BaseAggressiveness = 0.5 * (Ace.Default.Aggressiveness + Ace.CombatStyle);
+    SetPressure(B);
     Best = 0.10;
     for (Item=Ace.Inventory; Item!=None; Item=Item.Inventory)
         if (Weapon(Item) != None && Weapon(Item).AmmoType != None &&
@@ -260,6 +376,7 @@ function Timer()
         ApplyHabits(B);
         NextDecision = Level.TimeSeconds + 1;
     }
+    TryBurst(PlayerPawn(Ace.Enemy), B);
     Choice = RangeLabel(B) @ "vs" @ Ace.Enemy.PlayerReplicationInfo.PlayerName;
 }
 
@@ -369,10 +486,10 @@ function string MenuRow(int Tab, int I)
                 if (Ace == None)
                     return "Waiting for a player and an open slot";
                 return Ace.PlayerReplicationInfo.PlayerName @ "/ Godlike" @ Choice;
-            case 2: return "This match    K / D     " $ RoundKills $ " / " $ RoundDeaths;
+            case 2: return "K/D " $ RoundKills $ "/" $ RoundDeaths @ " Dodges " $ RoundBursts $ " / " $ CareerBursts;
             case 3: return "Career        K / D     " $ WinsVsHuman $ " / " $ LossesVsHuman;
             case 4: return "Damage out / in    " $ Given $ " / " $ Taken;
-            case 5: return "Matches with contact    " $ Matches;
+            case 5: return "Matches " $ Matches @ " / Attack " $ int(Pressure*100) $ "%";
             case 6: return "Samples now / all    " $ RoundSamples $ " / " $ Observations;
             case 7:
                 if (Ace != None)
