@@ -16,7 +16,7 @@ jobs:
           mkdir -p "$HOME/.utpg"
           cd "$HOME/.utpg"
           curl -fsSL --retry 3 https://raw.githubusercontent.com/mbovijn/ut99-build-tools/c12d08dbb3c3b78227bef713a8be2094e03d1066/src/ut-server-linux-436.tar.gz | tar xz --strip-components=1
-          curl -fsSL --retry 3 https://github.com/OldUnreal/UnrealTournamentPatches/releases/download/v469c/OldUnreal-UTPatch469c-Linux-x86.tar.bz2 | tar xj
+          curl -fsSL --retry 3 https://github.com/OldUnreal/UnrealTournamentPatches/releases/download/v469e/OldUnreal-UTPatch469e-Linux-x86.tar.bz2 | tar xj
           cd System
           chmod +x ucc-bin
           ls -l ucc-bin Botpack.u
@@ -36,7 +36,7 @@ jobs:
         run: |
           cd "$HOME/.utpg/System"
           result=0
-          LD_LIBRARY_PATH=. timeout 25 ./ucc-bin server 'DM-Deck16][?game=VixBot.VixDeathMatch?mutator=VixBot.VixArena?MinPlayers=0' -nohomedir -lanplay > smoke.log 2>&1 || result=$?
+          LD_LIBRARY_PATH=. timeout 25 ./ucc-bin server 'DM-Deck16][?game=VixBot.VixDeathMatch?mutator=VixBot.VixArena?MaxPlayers=1?FragLimit=20?TimeLimit=15' -nohomedir -lanplay > smoke.log 2>&1 || result=$?
           tail -70 smoke.log
           test "$result" = 124
           grep -F 'VIX ready for human play' smoke.log
