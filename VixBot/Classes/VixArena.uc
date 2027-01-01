@@ -70,14 +70,17 @@ function Recruit()
     if (bSpawnFault || Level.TimeSeconds < NextTry)
         return;
     NextTry = Level.TimeSeconds + 3;
-    if (Match.bRequireReady && Match.CountDown > 0)
-        return;
-    for (P=Level.PawnList; P!=None; P=P.NextPawn)
-        if (IsHumanOpponentCandidate(P))
-            break;
-    if (P == None || (Match.MaxPlayers > 0 &&
-        Match.NumPlayers + Match.NumBots >= Match.MaxPlayers))
-        return;
+    if (Level.NetMode != NM_DedicatedServer || VixDeathMatch(Match) == None)
+    {
+        if (Match.bRequireReady && Match.CountDown > 0)
+            return;
+        for (P=Level.PawnList; P!=None; P=P.NextPawn)
+            if (IsHumanOpponentCandidate(P))
+                break;
+        if (P == None || (Match.MaxPlayers > 0 &&
+            Match.NumPlayers + Match.NumBots >= Match.MaxPlayers))
+            return;
+    }
 
     // SpawnBot assigns CurrentID++ synchronously. Never select by name or rank.
     NewID = Match.CurrentID;
@@ -94,6 +97,8 @@ function Recruit()
             SetPressure(1);
             NextBurst = Level.TimeSeconds + 0.4;
             Ace.FavoriteWeapon = None;
+            if (Level.NetMode == NM_DedicatedServer)
+                Log("VIX joined id=" $ NewID @ "bots=" $ Match.NumBots @ "humans=" $ Match.NumPlayers, 'VixBot');
             RecordEvent("Joined as " $ Ace.PlayerReplicationInfo.PlayerName);
             return;
         }
@@ -528,6 +533,12 @@ function Mutate(string MutateString, PlayerPawn Sender)
             Tab = 1;
         if (MutateString ~= "vix habits")
             Tab = 2;
+        if (MutateString ~= "vix status")
+        {
+            Sender.ClientMessage("VIX bots=" $ Match.NumBots @ "humans=" $ Match.NumPlayers @ "samples=" $ Observations);
+            if (Ace != None && Ace.PlayerReplicationInfo != None)
+                Sender.ClientMessage("VIX id=" $ Ace.PlayerReplicationInfo.PlayerID @ "state=" $ Ace.GetStateName());
+        }
         if ((bLocal || Sender.bAdmin) && (MutateString ~= "vix debug"))
         {
             bDebug = !bDebug;
