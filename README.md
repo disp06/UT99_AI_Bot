@@ -27,6 +27,14 @@ The original code allocated brains across the pawn list and applied danger penal
 * Each band remembers up to 16 weapon classes. Human usage guides imitation and human duel wins and losses update a bounded preference with 15% new evidence. The equipped weapon at scoring time is a proxy, so delayed projectiles can be misattributed. UT chooses the final weapon from available options. No scripted position copying or neural network training.
 * Damage totals reflect the damage hook, before any subsequent health or armor changes. K/D excludes bots and suicides. A match counts once after human contact. VixMemory.ini in the active UT configuration directory saves on duel frags, every 20 seconds when dirty and at game end. Close UT and rename this file to reset or back it up. Old multi-bot profiles are deliberately excluded.
 
+## Aggressive movement update
+
+Keep your existing VixMemory.ini. VIX starts with 80% attack style. Positive human closing speed raises this toward 100% in each range band. Backpedaling can bring it back to baseline. The signed Rush column still shows both directions. The new approach history begins with the first human encounter after upgrading.
+
+During visible human fights VIX can launch a forward dodge beyond 550 units or a lateral dodge on either side. Each uses 1.5 times ground speed, keeps perpendicular momentum and adds 160 vertical speed. Observed human dodging and strafing shorten the cooldown and encourage side dodges. VIX checks clearance and landing support and skips these bursts on lifts, in low gravity, in water and during airborne movement. Stock bot navigation and reflexes remain active.
+
+The first panel shows attack style and scripted dodges this match / career. The attack value is a style setting, not a probability. Debug logs show direction and range. CareerBursts minus PursuitBursts gives the lifetime sideways total. For a test, fight in an open, level area, then close to within 550 units. Look for forward and side events at range and only side events up close. Native bot dodges are excluded from these counters.
+
 ## Verification checklist
 
 Play a duel, strafe and jump for 30 seconds, then inspect the habits page. Move to long range and switch weapons. Check that the samples move to that band. Change maps and verify that career counts persist and match counts restart. Add two ordinary bots and spectate. Check that VIX fighting them leaves human counters unchanged. Try friendly fire in team mode and check the same exclusion. Test a remote non-admin and confirm debug stays off. The automated server startup check does not exercise human input or rendering.
