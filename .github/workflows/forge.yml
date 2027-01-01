@@ -1,0 +1,52 @@
+name: Forge99 map tool
+on:
+  push:
+    paths: ['.github/workflows/forge.yml']
+permissions:
+  contents: read
+jobs:
+  tool:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: thevot/Forge99
+          ref: 60b9e524af3986377da85fce7ca2c97a5169a630
+          persist-credentials: false
+      - run: |
+          mkdir -p crates/ut99-format/examples
+          cat > crates/ut99-format/examples/forgepatch.rs <<'EOF'
+          use ut99_format::{Package,UnrLevel};
+          fn main() {
+            let args:Vec<_>=std::env::args().collect();
+            let mut p=Package::open(&args[1]).unwrap();
+            if args.len()>2 {
+              let mut data=p.raw_data.clone();
+              for (i,e) in p.exports.entries.iter_mut().enumerate(){
+                let file=format!("{}/{}",args[2],i+1);
+                if std::path::Path::new(&file).exists(){
+                  let blob=std::fs::read(file).unwrap();
+                  e.serial_offset=data.len() as i32;
+                  e.serial_size=blob.len() as i32;
+                  data.extend(blob);
+                }
+              }
+              let off=(data.len() as u32).to_le_bytes();
+              data[24..28].copy_from_slice(&off);
+              data[36..52].copy_from_slice(&std::fs::read(format!("{}/guid",args[2])).unwrap());
+              p.exports.write(&mut data).unwrap();
+              std::fs::write(&args[3],data).unwrap();
+              p=Package::open(&args[3]).unwrap();
+            }
+            println!("{:?}",UnrLevel::validate_package(&p));
+            for (i,e) in p.exports.entries.iter().enumerate(){
+              println!("{} {} {} {} {}",i+1,p.get_export_class_name(e),p.get_export_object_name(e),e.serial_offset,e.serial_size);
+            }
+          }
+          EOF
+          cargo build -p ut99-format --example forgepatch
+          strip target/debug/examples/forgepatch
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Forge99-tool
+          path: target/debug/examples/forgepatch
