@@ -351,7 +351,7 @@ function bool BeltStep()
         if (FloorPos.Z-Ace.Location.Z>75 || !Ace.PointReachable(FloorPos))
             continue;
         Score = VSize(Delta)-VSize(BeltGoal.Location-FloorPos)
-              + 0.65*(Abs(Delta.Z)-Abs(BeltGoal.Location.Z-FloorPos))
+              + 0.65*(Abs(Delta.Z)-Abs(BeltGoal.Location.Z-FloorPos.Z))
               + 52*(Dir dot BeltHeading);
         for (J=0; J<TrailCount; J++)
             Score -= FMax(0,205-VSize(FloorPos-BeltTrail[J]))*1.6;
