@@ -36,10 +36,13 @@ jobs:
         run: |
           cd "$HOME/.utpg/System"
           result=0
-          LD_LIBRARY_PATH=. timeout 25 ./ucc-bin server 'DM-Deck16][?game=Botpack.DeathMatchPlus?mutator=VixBot.VixArena?MinPlayers=0' -nohomedir -lanplay > smoke.log 2>&1 || result=$?
+          LD_LIBRARY_PATH=. timeout 25 ./ucc-bin server 'DM-Deck16][?game=VixBot.VixDeathMatch?mutator=VixBot.VixArena?MinPlayers=0' -nohomedir -lanplay > smoke.log 2>&1 || result=$?
           tail -70 smoke.log
           test "$result" = 124
           grep -F 'VIX ready for human play' smoke.log
+          grep -F 'VIX dedicated deathmatch ready' smoke.log
+          test "$(grep -cF 'VIX joined id=' smoke.log)" = 1
+          grep -F 'bots=1 humans=0' smoke.log
           ! grep -Ei 'critical:|accessed none|scriptwarning|runaway loop' smoke.log
       - uses: actions/upload-artifact@v4
         if: hashFiles('dist/System/*.u') != ''
