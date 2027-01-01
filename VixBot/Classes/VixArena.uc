@@ -1,6 +1,12 @@
 // Single learner derived from the SuperAiBotz design. Only the server writes memory.
 class VixArena extends Mutator config(VixMemory);
 
+var bool bInBurst, bWithdraw, bPress, bFreeMap;
+var vector TravelDir, AimPoint;
+var PlayerPawn SeenTarget;
+var Inventory Loot;
+var float AimUntil, WalkUntil, SwitchAt, ScanAt, StrafeSign, Tempo, LastLaunch, PeakLaunch;
+var config int RetreatBursts;
 var float NextBurst, Pressure;
 var int RoundBursts;
 var config int CareerBursts, PursuitBursts;
@@ -32,6 +38,7 @@ function PostBeginPlay()
         if (Other != self && !Other.bInactive)
             return;
     bInactive = false;
+    bFreeMap = InStr(Caps(string(Level)), "CODEX_WO_WAYPT") >= 0;
     Log("VIX ready for human play", 'VixBot');
     Level.Game.RegisterDamageMutator(self);
     NextFlush = Level.TimeSeconds + 20;
@@ -204,102 +211,296 @@ function SetPressure(int B)
     Ace.Aggressiveness = Pressure;
 }
 
-// Sweep the body at takeoff and apex height, then probe the floor through
-// the landing area. Skip low gravity instead of guessing at long jumps.
-function bool ClearBurst(vector Speed)
+// Sweep a short corridor, including floor support. Leave doors and lifts
+// to stock physics. Sample the center floor separately to reject gaps.
+function bool Lane(vector Travel, bool bAir)
 {
-    local vector Box, EndPos, HitPos, HitNorm, Probe, Travel;
+    local vector Box, EndPos, HitPos, HitNorm, Probe, StartPos;
     local int I;
-    Travel = Speed * (320.0 / -Ace.Region.Zone.ZoneGravity.Z);
-    EndPos = Ace.Location + Travel + 42 * Normal(Travel);
+    StartPos = Ace.Location + vect(0,0,3);
+    EndPos = StartPos + Travel;
     Box.X = Ace.CollisionRadius;
     Box.Y = Box.X;
-    Box.Z = Ace.CollisionHeight;
-    if (Ace.Trace(HitPos,HitNorm,EndPos,Ace.Location,false,Box) != None)
-        return false;
-    Box.Z += 9;
-    if (Ace.Trace(HitPos,HitNorm,EndPos+vect(0,0,9),Ace.Location+vect(0,0,9),false,Box) != None)
+    Box.Z = Ace.CollisionHeight - 2;
+    if (bAir)
+    {
+        Box.Z += 8;
+        StartPos.Z += 8;
+        EndPos.Z += 8;
+    }
+    if (Ace.Trace(HitPos,HitNorm,EndPos,StartPos,false,Box) != None)
         return false;
     for (I=1; I<=4; I++)
     {
-        Probe = Ace.Location + (EndPos-Ace.Location)*(0.25*I);
-        if (Ace.Trace(HitPos,HitNorm,Probe-(Ace.CollisionHeight+24)*vect(0,0,1),Probe,false) == None
+        Probe = Ace.Location + Travel*(0.25*I);
+        if (Ace.Trace(HitPos,HitNorm,Probe-(Ace.CollisionHeight+26)*vect(0,0,1),Probe,false) == None
             || HitNorm.Z < 0.7)
             return false;
     }
-    if (Ace.Weapon.bSplashDamage && !Ace.FastTrace(Ace.Enemy.Location,EndPos))
-        return false;
     return true;
 }
 
-function TryBurst(PlayerPawn H, int B)
+function vector Flat(vector V)
 {
-    local vector Front, Side, Speed, ToEnemy;
-    local float Tempo, SignY;
-    local bool bPush;
-    local int I;
-    if (Level.TimeSeconds < NextBurst || Ace.Physics != PHYS_Walking ||
-        !Ace.bCanJump || Ace.Weapon == None || Ace.Weapon.IsA('Translocator') ||
-        Ace.Region.Zone.bWaterZone || Ace.FootRegion.Zone.bPainZone ||
-        Ace.Region.Zone.ZoneGravity.Z > -800 || Mover(Ace.Base) != None)
+    V.Z = 0;
+    return V;
+}
+
+// Compare visible, directly reachable items even while exchanging fire.
+function ScanLoot(bool bFight)
+{
+    local Inventory It, BestItem;
+    local float D, Value, Best, Radius;
+    if (Loot != None && (Loot.bHidden || Loot.Owner != None || Loot.bDeleteMe))
+        Loot = None;
+    if (Level.TimeSeconds < ScanAt)
         return;
-    if (!Ace.IsInState('TacticalMove') && !Ace.IsInState('Charging') &&
-        !Ace.IsInState('RangedAttack') && !Ace.IsInState('Attacking') &&
-        !Ace.IsInState('Hunting'))
-        return;
-    NextBurst = Level.TimeSeconds + 0.4;
-    ToEnemy = H.Location - Ace.Location;
-    ToEnemy.Z = 0;
-    Front = vector(Ace.Rotation);
-    Front.Z = 0;
-    Front = Normal(Front);
-    Side = vect(0,0,1) cross Front;
-    if ((Front dot Normal(ToEnemy)) < 0.70)
-        return;
-    Tempo = FMin(1,Seen[B]/40.0) * FClamp(4*Dodge[B]+0.4*Lateral[B],0,1);
-    bPush = B > 0 && VSize(ToEnemy) > 550 && FRand() < Pressure - 0.18*Tempo;
-    if (!bPush)
-        I = 1;
-    SignY = 1;
-    if (FRand() < 0.5)
-        SignY = -1;
-    while (I < 3)
+    ScanAt = Level.TimeSeconds + 0.38 + 0.12*FRand();
+    Radius = 1200;
+    if (bFight)
+        Radius = 540;
+    foreach Ace.VisibleCollidingActors(class'Inventory',It,Radius)
     {
-        if (bPush)
-            Speed = 1.5*Ace.GroundSpeed*Front + (Ace.Velocity dot Side)*Side;
-        else
-            Speed = SignY*1.5*Ace.GroundSpeed*Side + (Ace.Velocity dot Front)*Front;
-        if (ClearBurst(Speed))
+        if (It.bHidden || It.Owner != None || !It.IsInState('Pickup') ||
+            Abs(It.Location.Z-Ace.Location.Z) > 60)
+            continue;
+        D = VSize(It.Location-Ace.Location);
+        Value = It.BotDesireability(Ace);
+        if (Value <= 0 || D < 12)
+            continue;
+        if (It.bIsAnArmor || (Ace.Health < 75 && It.IsA('TournamentHealth')))
+            Value *= 2.4;
+        if (Weapon(It) != None && (Ace.Weapon == None || Ace.Weapon.AIRating < 0.5))
+            Value *= 2;
+        Value *= (0.85+0.3*FRand())/(140+D);
+        if (Value > Best && Ace.ActorReachable(It))
         {
-            Ace.SetFall();
-            if (bPush && Ace.HasAnim('DodgeF'))
-                Ace.TweenAnim('DodgeF',0.25);
-            else
-                Ace.PlayDodge(SignY < 0);
-            Speed.Z = 160;
-            Ace.Velocity = Speed;
-            Ace.PlaySound(Ace.JumpSound,SLOT_Talk,1.0,true,800,1.0);
-            Ace.SetPhysics(PHYS_Falling);
-            Ace.GotoState('FallingState','Ducking');
-            NextBurst = Level.TimeSeconds + 1.55 + 0.55*FRand() - 0.55*Tempo;
-            RoundBursts++;
-            CareerBursts++;
-            if (bPush)
-            {
-                PursuitBursts++;
-                RecordEvent("Dodge forward / " $ RangeLabel(B));
-            }
-            else if (SignY < 0)
-                RecordEvent("Dodge left / " $ RangeLabel(B));
-            else
-                RecordEvent("Dodge right / " $ RangeLabel(B));
+            Best = Value;
+            BestItem = It;
+        }
+    }
+    if (BestItem != None && BestItem != Loot)
+        RecordEvent("Item " $ BestItem.Class.Name);
+    Loot = BestItem;
+}
+
+// Use changing local headings when neither a target nor an item is in sight.
+function Explore()
+{
+    local int I;
+    local vector Heading;
+    local rotator R;
+    if (!bFreeMap || !Ace.IsInState('Roaming'))
+        return;
+    ScanLoot(false);
+    if (Loot != None)
+    {
+        Heading = Normal(Flat(Loot.Location-Ace.Location));
+        if (Lane(Heading*FMin(115,VSize(Loot.Location-Ace.Location)),false))
+        {
+            TravelDir = Heading;
+            WalkUntil = Level.TimeSeconds + 0.30;
             return;
         }
-        if (!bPush)
-            SignY *= -1;
-        I++;
-        bPush = false;
     }
+    if (Level.TimeSeconds < WalkUntil && VSize(Ace.Velocity)>65 &&
+        Lane(TravelDir*125,false))
+        return;
+    R = Ace.Rotation;
+    R.Pitch = 0;
+    for (I=0; I<8; I++)
+    {
+        R.Yaw += 8192 + Rand(4096);
+        Heading = vector(R);
+        if (Lane(Heading*165,false))
+        {
+            TravelDir = Heading;
+            WalkUntil = Level.TimeSeconds + 0.55 + FRand()*0.8;
+            return;
+        }
+    }
+    WalkUntil = 0;
+}
+
+function PlanFight(PlayerPawn H, int B)
+{
+    local vector Front, Side, ToLoot, Want;
+    local float D;
+    Front = Normal(Flat(H.Location-Ace.Location));
+    D = VSize(Flat(H.Location-Ace.Location));
+    if (D < 1)
+        return;
+    Side = vect(0,0,1) cross Front;
+    ScanLoot(true);
+    if (Level.TimeSeconds >= SwitchAt)
+    {
+        StrafeSign = 1;
+        if (FRand()<0.5)
+            StrafeSign = -1;
+        SwitchAt = Level.TimeSeconds + 0.50 + FRand()*0.75;
+    }
+    bWithdraw = D < 230 || (D < 650 && Ace.Health < 40) ||
+        (D < 380 && Ace.Weapon != None && Ace.Weapon.bSplashDamage);
+    bPress = !bWithdraw && D > 490 && FRand() < Pressure;
+    Want = StrafeSign*Side;
+    if (bWithdraw)
+        Want -= 0.45*Front;
+    else if (bPress)
+        Want += 0.38*Front;
+    if (Loot != None)
+    {
+        ToLoot = Normal(Flat(Loot.Location-Ace.Location));
+        if (!bWithdraw || (ToLoot dot Front) < 0.25)
+        {
+            Want = ToLoot;
+            if ((ToLoot dot Side) < 0)
+                StrafeSign = -1;
+            else
+                StrafeSign = 1;
+            if (VSize(Loot.Location-Ace.Location)<175)
+                NextBurst = FMax(NextBurst,Level.TimeSeconds+0.22);
+        }
+    }
+    Want = Normal(Want);
+    if (!Lane(Want*130,false))
+    {
+        StrafeSign *= -1;
+        Want = StrafeSign*Side;
+        if (!Lane(Want*130,false))
+            Want = vect(0,0,0);
+    }
+    TravelDir = Want;
+    WalkUntil = Level.TimeSeconds + 0.26;
+    SeenTarget = H;
+    AimPoint = H.Location;
+    AimUntil = WalkUntil;
+    Tempo = FMin(1,Seen[B]/40.0)*FClamp(4*Dodge[B]+0.4*Lateral[B],0,1);
+}
+
+function TryBurst()
+{
+    local vector Front, Side, Axis, Perp, Speed, Travel;
+    local float Carry, Scale;
+    local int I, Mode;
+    local string LabelText;
+    if (Ace.Weapon == None || Ace.Weapon.IsA('Translocator') ||
+        Ace.Region.Zone.ZoneGravity.Z > -800 || !Ace.bCanJump)
+        return;
+    Front = Normal(Flat(AimPoint-Ace.Location));
+    if ((Normal(Flat(vector(Ace.Rotation))) dot Front)<0.70)
+        return;
+    Side = vect(0,0,1) cross Front;
+    Scale = Ace.GroundSpeed;
+    NextBurst = Level.TimeSeconds + 0.12;
+    for (I=0; I<3; I++)
+    {
+        Mode = 0;
+        if (I==0 && bWithdraw)
+            Mode = -1;
+        else if (I==0 && bPress)
+            Mode = 1;
+        if (Mode!=0)
+        {
+            Axis = Mode*Front;
+            Perp = Side;
+        }
+        else
+        {
+            Axis = StrafeSign*Side;
+            if (I==2)
+                Axis *= -1;
+            if (I==1 && !bWithdraw && !bPress)
+                continue;
+            Perp = Front;
+        }
+        Carry = FClamp(Ace.Velocity dot Perp,-Scale,Scale);
+        Speed = 1.5*Scale*Axis + Carry*Perp;
+        Travel = Speed*(320.0 / -Ace.Region.Zone.ZoneGravity.Z) + 35*Normal(Speed);
+        if (!Lane(Travel,true) || (Ace.Weapon.bSplashDamage &&
+            !Ace.FastTrace(AimPoint,Ace.Location+Travel)))
+            continue;
+        if (Mode>0)
+            LabelText = "advance";
+        else if (Mode<0)
+            LabelText = "retreat";
+        else if ((Axis dot Side)<0)
+            LabelText = "left";
+        else
+            LabelText = "right";
+        Ace.SetFall();
+        if (Mode>0 && Ace.HasAnim('DodgeF'))
+            Ace.TweenAnim('DodgeF',0.20);
+        else if (Mode<0 && Ace.HasAnim('DodgeB'))
+            Ace.TweenAnim('DodgeB',0.20);
+        else
+            Ace.PlayDodge((Axis dot Side)<0);
+        LastLaunch = VSize(Speed);
+        PeakLaunch = FMax(LastLaunch,PeakLaunch);
+        Speed.Z = 160;
+        Ace.Velocity = Speed;
+        Ace.PlaySound(Ace.JumpSound,SLOT_Talk,1.0,true,800,1.0);
+        Ace.SetPhysics(PHYS_Falling);
+        Ace.GotoState('FallingState','Ducking');
+        bInBurst = true;
+        RoundBursts++;
+        CareerBursts++;
+        if (Mode>0)
+            PursuitBursts++;
+        if (Mode<0)
+            RetreatBursts++;
+        TouchMemory();
+        RecordEvent("Dodge " $ LabelText @ int(LastLaunch) @ "UU/s");
+        return;
+    }
+}
+
+// Input-equivalent launch on a grounded frame. Never chain in midair.
+function Tick(float DT)
+{
+    local vector V, Change;
+    local float Step;
+    local bool Fighting;
+    if (bInactive || Ace == None || Ace.bDeleteMe || Match.bGameEnded ||
+        Ace.Health<=0 || Ace.IsInState('Dying') || Ace.IsInState('GameEnded'))
+    {
+        bInBurst = false;
+        SeenTarget = None;
+        WalkUntil = 0;
+        return;
+    }
+    Fighting = SeenTarget != None && SeenTarget == Ace.Enemy &&
+        Level.TimeSeconds < AimUntil && IsHumanEnemy(SeenTarget) && SeenTarget.Health>0;
+    if (Fighting)
+    {
+        Ace.Focus = AimPoint;
+        Ace.DesiredRotation = rotator(AimPoint-Ace.Location);
+    }
+    if (Ace.Physics != PHYS_Walking || Ace.Region.Zone.bWaterZone ||
+        Ace.FootRegion.Zone.bPainZone || Mover(Ace.Base) != None)
+        return;
+    if (bInBurst)
+    {
+        bInBurst = false;
+        NextBurst = Level.TimeSeconds + 0.35 + (1-Tempo)*0.14*FRand();
+        Ace.Velocity *= 0.1;
+    }
+    if (!Fighting && (!bFreeMap || !Ace.IsInState('Roaming')))
+        return;
+    if (Level.TimeSeconds >= WalkUntil)
+        return;
+    if (VSize(TravelDir)>0.5)
+    {
+        if (!Fighting)
+            Ace.DesiredRotation = rotator(TravelDir);
+        V = Flat(Ace.Velocity);
+        Step = Ace.AccelRate * FMin(DT,0.06);
+        Change = TravelDir*Ace.GroundSpeed - V;
+        Ace.Acceleration = TravelDir*Ace.AccelRate;
+        if (VSize(V) <= Ace.GroundSpeed+1)
+            Ace.Velocity += Normal(Change)*FMin(Step,VSize(Change));
+    }
+    if (Fighting && Level.TimeSeconds>=NextBurst && Ace.LineOfSightTo(SeenTarget))
+        TryBurst();
 }
 
 function ApplyHabits(int B)
@@ -373,7 +574,12 @@ function Timer()
     Choice = "Watching for human contact";
     if (Ace.Health <= 0 || !IsHumanEnemy(Ace.Enemy) || Ace.Enemy.Health <= 0 ||
         !Ace.LineOfSightTo(Ace.Enemy))
+    {
+        SeenTarget = None;
+        if (Ace.Health > 0 && Ace.Physics == PHYS_Walking && Match.NumPlayers>0)
+            Explore();
         return;
+    }
     B = RangeBand(Ace.Enemy);
     ObserveHuman(PlayerPawn(Ace.Enemy), B);
     if (Level.TimeSeconds >= NextDecision)
@@ -381,7 +587,7 @@ function Timer()
         ApplyHabits(B);
         NextDecision = Level.TimeSeconds + 1;
     }
-    TryBurst(PlayerPawn(Ace.Enemy), B);
+    PlanFight(PlayerPawn(Ace.Enemy), B);
     Choice = RangeLabel(B) @ "vs" @ Ace.Enemy.PlayerReplicationInfo.PlayerName;
 }
 
@@ -535,6 +741,8 @@ function Mutate(string MutateString, PlayerPawn Sender)
             Tab = 2;
         if (MutateString ~= "vix status")
         {
+            Sender.ClientMessage("Launch last/peak " $ int(LastLaunch) $ "/" $ int(PeakLaunch) @ "UU/s, career retreats " $ RetreatBursts);
+            Sender.ClientMessage("Local exploration=" $ bFreeMap);
             Sender.ClientMessage("VIX bots=" $ Match.NumBots @ "humans=" $ Match.NumPlayers @ "samples=" $ Observations);
             if (Ace != None && Ace.PlayerReplicationInfo != None)
                 Sender.ClientMessage("VIX id=" $ Ace.PlayerReplicationInfo.PlayerID @ "state=" $ Ace.GetStateName());
@@ -629,3 +837,4 @@ defaultproperties
     bHidden=True
     RemoteRole=ROLE_None
 }
+
