@@ -5,6 +5,12 @@ var bool bInBurst, bWithdraw, bPress, bFreeMap;
 var vector TravelDir, AimPoint;
 var PlayerPawn SeenTarget;
 var Inventory Loot;
+var UT_ShieldBelt BeltGoal;
+var bool bCheckBelt;
+var float BeltUntil;
+var int BeltStuck, TrailCount, TrailSlot, BeltWins;
+var string BeltState;
+var vector LastBeltPos, BeltHeading, BeltTrail[10];
 var float AimUntil, WalkUntil, SwitchAt, ScanAt, StrafeSign, Tempo, LastLaunch, PeakLaunch;
 var config int RetreatBursts;
 var float NextBurst, Pressure;
@@ -102,6 +108,7 @@ function Recruit()
             Ace.BaseAlertness = 0.8;
             Ace.InitializeSkill(7);
             SetPressure(1);
+            ArmBeltRun();
             NextBurst = Level.TimeSeconds + 0.4;
             Ace.FavoriteWeapon = None;
             if (Level.NetMode == NM_DedicatedServer)
@@ -246,7 +253,165 @@ function vector Flat(vector V)
     return V;
 }
 
-// Compare visible, directly reachable items even while exchanging fire.
+function ArmBeltRun()
+{
+    bCheckBelt = true;
+    BeltGoal = None;
+    BeltState = "checking";
+    Loot = None;
+    WalkUntil = 0;
+    ScanAt = 0;
+    bInBurst = false;
+    SeenTarget = None;
+    StrafeSign = 1;
+}
+
+// RestartPlayer calls this through AddDefaultInventory on each new life.
+function ModifyPlayer(Pawn Other)
+{
+    Super.ModifyPlayer(Other);
+    if (!bInactive && Ace != None && Other == Ace)
+        ArmBeltRun();
+}
+
+function bool BeltAvailable(Inventory It)
+{
+    return It != None && !It.bDeleteMe && It.Owner == None &&
+        !It.bHidden && It.IsInState('Pickup');
+}
+
+function EndBeltRun(string Why)
+{
+    BeltGoal = None;
+    BeltState = Why;
+    WalkUntil = 0;
+    ScanAt = 0;
+    RecordEvent("Shield Belt " $ Why);
+}
+
+function SelectBelt()
+{
+    local UT_ShieldBelt It;
+    local float D, Best;
+    bCheckBelt = false;
+    Best = 1000000;
+    foreach AllActors(class'UT_ShieldBelt',It)
+        if (BeltAvailable(It) && It.BotDesireability(Ace)>0)
+        {
+            D = VSize(It.Location-Ace.Location);
+            if (D < Best)
+            {
+                BeltGoal = It;
+                Best = D;
+            }
+        }
+    if (BeltGoal == None)
+    {
+        EndBeltRun("unavailable");
+        return;
+    }
+    BeltUntil = Level.TimeSeconds + 9;
+    BeltState = "pursuing";
+    BeltHeading = vect(0,0,0);
+    LastBeltPos = Ace.Location;
+    BeltStuck = 0;
+    TrailCount = 0;
+    TrailSlot = 0;
+    RecordEvent("Spawn priority: Shield Belt");
+}
+
+// Probe temporary headings around walls. No path nodes, stored routes or
+// scheduled visits. Penalize recently traversed ground to escape corners.
+function bool BeltStep()
+{
+    local rotator R;
+    local vector Delta, Dir, Probe, FloorPos, FloorNorm, BestDir;
+    local int I, J;
+    local float Score, Best, Length;
+    Delta = BeltGoal.Location-Ace.Location;
+    if (Ace.ActorReachable(BeltGoal) && Abs(Delta.Z)<80)
+    {
+        BeltHeading = Normal(Flat(Delta));
+        return true;
+    }
+    R = rotator(Flat(Delta));
+    Best = -100000;
+    for (I=0; I<12; I++)
+    {
+        Dir = vector(R);
+        R.Yaw += 5461;
+        Length = 176;
+        if (!Ace.FastTrace(Ace.Location+Dir*Length,Ace.Location))
+            Length = 84;
+        Probe = Ace.Location+Dir*Length;
+        if (Ace.Trace(FloorPos,FloorNorm,Probe-vect(0,0,145),
+            Probe+vect(0,0,80),false)==None || FloorNorm.Z<0.7)
+            continue;
+        FloorPos.Z += Ace.CollisionHeight+2;
+        if (FloorPos.Z-Ace.Location.Z>75 || !Ace.PointReachable(FloorPos))
+            continue;
+        Score = VSize(Delta)-VSize(BeltGoal.Location-FloorPos)
+              + 0.65*(Abs(Delta.Z)-Abs(BeltGoal.Location.Z-FloorPos))
+              + 52*(Dir dot BeltHeading);
+        for (J=0; J<TrailCount; J++)
+            Score -= FMax(0,205-VSize(FloorPos-BeltTrail[J]))*1.6;
+        if (Score>Best)
+        {
+            Best = Score;
+            BestDir = Dir;
+        }
+    }
+    BeltHeading = BestDir;
+    return Best > -100000;
+}
+
+function bool PursueBelt()
+{
+    if (Ace.Health<=0 || Ace.IsInState('Dying') || Ace.bHidden)
+        return false;
+    if (bCheckBelt)
+        SelectBelt();
+    if (BeltGoal == None && BeltState != "pursuing")
+        return false;
+    if (Ace.FindInventoryType(class'UT_ShieldBelt') != None)
+    {
+        BeltWins++;
+        EndBeltRun("secured");
+        return false;
+    }
+    if (!BeltAvailable(BeltGoal))
+    {
+        EndBeltRun("taken");
+        return false;
+    }
+    if (Level.TimeSeconds >= BeltUntil || BeltStuck>=7)
+    {
+        EndBeltRun("route blocked or timed out");
+        return false;
+    }
+    if (Ace.Physics == PHYS_Walking && Mover(Ace.Base)==None)
+    {
+        if (VSize(Ace.Location-LastBeltPos)<14)
+            BeltStuck++;
+        else
+            BeltStuck = 0;
+        LastBeltPos = Ace.Location;
+        BeltTrail[TrailSlot] = Ace.Location;
+        TrailSlot = (TrailSlot+1)%10;
+        TrailCount = Min(10,TrailCount+1);
+        if (!BeltStep())
+        {
+            EndBeltRun("no safe direction");
+            return false;
+        }
+        TravelDir = BeltHeading;
+        WalkUntil = Level.TimeSeconds+0.26;
+        Ace.Destination = Ace.Location+TravelDir*150;
+    }
+    Choice = "Spawn: Shield Belt";
+    return true;
+}
+
 function ScanLoot(bool bFight)
 {
     local Inventory It, BestItem;
@@ -484,7 +649,7 @@ function Tick(float DT)
         NextBurst = Level.TimeSeconds + 0.35 + (1-Tempo)*0.14*FRand();
         Ace.Velocity *= 0.1;
     }
-    if (!Fighting && (!bFreeMap || !Ace.IsInState('Roaming')))
+    if (BeltGoal == None && !Fighting && (!bFreeMap || !Ace.IsInState('Roaming')))
         return;
     if (Level.TimeSeconds >= WalkUntil)
         return;
@@ -499,7 +664,7 @@ function Tick(float DT)
         if (VSize(V) <= Ace.GroundSpeed+1)
             Ace.Velocity += Normal(Change)*FMin(Step,VSize(Change));
     }
-    if (Fighting && Level.TimeSeconds>=NextBurst && Ace.LineOfSightTo(SeenTarget))
+    if (BeltGoal == None && Fighting && Level.TimeSeconds>=NextBurst && Ace.LineOfSightTo(SeenTarget))
         TryBurst();
 }
 
@@ -576,6 +741,8 @@ function Timer()
         !Ace.LineOfSightTo(Ace.Enemy))
     {
         SeenTarget = None;
+        if (PursueBelt())
+            return;
         if (Ace.Health > 0 && Ace.Physics == PHYS_Walking && Match.NumPlayers>0)
             Explore();
         return;
@@ -586,6 +753,13 @@ function Timer()
     {
         ApplyHabits(B);
         NextDecision = Level.TimeSeconds + 1;
+    }
+    if (PursueBelt())
+    {
+        SeenTarget = PlayerPawn(Ace.Enemy);
+        AimPoint = Ace.Enemy.Location;
+        AimUntil = Level.TimeSeconds+0.26;
+        return;
     }
     PlanFight(PlayerPawn(Ace.Enemy), B);
     Choice = RangeLabel(B) @ "vs" @ Ace.Enemy.PlayerReplicationInfo.PlayerName;
@@ -741,6 +915,7 @@ function Mutate(string MutateString, PlayerPawn Sender)
             Tab = 2;
         if (MutateString ~= "vix status")
         {
+            Sender.ClientMessage("Shield Belt: " $ BeltState @ "secured on spawn runs this match:" @ BeltWins);
             Sender.ClientMessage("Launch last/peak " $ int(LastLaunch) $ "/" $ int(PeakLaunch) @ "UU/s, career retreats " $ RetreatBursts);
             Sender.ClientMessage("Local exploration=" $ bFreeMap);
             Sender.ClientMessage("VIX bots=" $ Match.NumBots @ "humans=" $ Match.NumPlayers @ "samples=" $ Observations);
